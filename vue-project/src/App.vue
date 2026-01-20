@@ -2,36 +2,45 @@
   <div id="app" class="todo-container">
     <header class="app-header">
       <h1 class="app-title">Lista de Tareas</h1>
-      <p class="app-subtitle">Organizo mis pendientes.</p>
     </header>
 
-    <!-- Controles de filtro -->
     <div class="filters card">
       <button @click="mostrarTodas" class="filter-btn" :class="{ active: filtroActual === 'todas' }">Todas</button>
       <button @click="mostrarCompletadas" class="filter-btn" :class="{ active: filtroActual === 'completadas' }">Completadas</button>
       <button @click="mostrarIncompletas" class="filter-btn" :class="{ active: filtroActual === 'incompletas' }">Incompletas</button>
     </div>
 
-    <!-- Formulario para añadir tarea -->
     <div class="add-form card">
       <input 
-        v-model="nuevaTareaTexto" 
-        placeholder="Escribe una nueva tarea"
+        v-model="nuevaTareaNombre" 
+        placeholder="Nombre de la tarea"
         @keyup.enter="agregarTarea"
         class="input-task"
-        aria-label="Nueva tarea"
+        aria-label="Nombre de la nueva tarea"
       >
+
+      <div class="input-group">
+        <span class="state-label">¿Completada?:</span>
+        
+        <select 
+          v-model="nuevaTareaEstado" 
+          class="input-task select-task"
+          aria-label="Estado de la nueva tarea"
+        >
+          <option value="Incompleta">No</option>
+          <option value="Completada">Sí</option>
+        </select>
+      </div>
       <button 
         @click="agregarTarea" 
-        :disabled="!nuevaTareaTexto.trim()"
+        :disabled="!nuevaTareaNombre.trim()"
         class="add-button"
-        :class="{ 'disabled-btn': !nuevaTareaTexto.trim() }"
+        :class="{ 'disabled-btn': !nuevaTareaNombre.trim() }"
       >
         Añadir
       </button>
     </div>
 
-    <!-- Lista de tareas -->
     <main class="task-list-section">
       <ul v-if="tareasFiltradas.length" class="task-list">
         <li 
@@ -39,9 +48,14 @@
           :key="tarea.id" 
           :class="{ 'task-item': true, 'completada': tarea.completada }"
         >
-          <span class="task-text" @click="toggleCompletada(tarea)">
-            {{ tarea.texto }}
-          </span>
+          <div class="task-details">
+            <span class="task-text" @click="toggleCompletada(tarea)">
+              {{ tarea.texto }}
+            </span>
+            <span class="task-state">
+              Estado: {{ tarea.estado }} 
+            </span>
+          </div>
           <button class="delete-btn" @click.stop="eliminarTarea(tarea.id)" aria-label="Eliminar tarea">❌</button>
         </li>
       </ul>
@@ -60,52 +74,80 @@
   </div>
 </template>
 
+
 <script setup>
-import { ref, onMounted, computed } from 'vue'; // <-- faltaba computed
+import { ref, onMounted, computed } from 'vue';
 
 const API_URL = 'http://localhost:3000/api/tareas';
 const tareas = ref([]);
-const nuevaTareaTexto = ref('');
+
+const nuevaTareaNombre = ref('');
+
+const nuevaTareaEstado = ref('Incompleta'); 
 const error = ref(null);
 const filtroActual = ref('todas');
 
-// --- Obtener tareas ---
+/* --- OBTENER TAREAS --- */
 async function obtenerTareas() {
   error.value = null;
   try {
     const response = await fetch(API_URL);
     if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
     const data = await response.json();
-    tareas.value = data.map(t => ({ ...t, completada: t.completada || false }));
+
+    tareas.value = data.map(t => ({
+      ...t,
+      completada: t.completada || false,
+      // Si la tarea no tiene estado, se asume Incompleta basado en completada: false
+      estado: t.estado || (t.completada ? 'Completada' : 'Incompleta')
+    }));
   } catch (e) {
     console.error('Fallo al obtener tareas:', e);
     error.value = 'No pude conectar con el backend (asegúrate de que está corriendo en el puerto 3000).';
   }
 }
 
-// --- Agregar tarea ---
+/* --- AGREGAR TAREA --- */
 async function agregarTarea() {
-  const texto = nuevaTareaTexto.value.trim();
-  if (!texto) return;
+  const nombre = nuevaTareaNombre.value.trim();
+  const estado = nuevaTareaEstado.value;
+
+  if (!nombre) return;
+
+  const esCompletada = estado === 'Completada';
 
   try {
     const response = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ texto, completada: false })
+      body: JSON.stringify({ 
+        texto: nombre,
+        estado: estado,
+        completada: esCompletada
+      })
     });
 
     if (!response.ok) throw new Error('Error al añadir la tarea.');
+
     const nuevaTarea = await response.json();
-    tareas.value.push({ ...nuevaTarea, completada: nuevaTarea.completada || false });
-    nuevaTareaTexto.value = '';
+
+    tareas.value.push({
+      ...nuevaTarea,
+      estado,
+      completada: esCompletada
+    });
+
+    nuevaTareaNombre.value = '';
+    // Mantener el estado del select por defecto a Incompleta después de agregar
+    nuevaTareaEstado.value = 'Incompleta'; 
+
   } catch (e) {
     console.error('Fallo al agregar tarea:', e);
     error.value = 'Fallo al enviar la tarea al servidor.';
   }
 }
 
-// --- Alternar completada ---
+/* --- TOGGLE COMPLETADA --- */
 async function toggleCompletada(tarea) {
   const nuevoEstado = !tarea.completada;
 
@@ -117,19 +159,18 @@ async function toggleCompletada(tarea) {
     });
 
     if (response.ok) {
-      const updated = await response.json();
-      tarea.completada = updated.completada;
-    } else {
-      // Si el backend aún no soporta PUT, solo cambio localmente
       tarea.completada = nuevoEstado;
+      tarea.estado = nuevoEstado ? 'Completada' : 'Incompleta';
     }
   } catch (e) {
     console.error('Fallo al actualizar tarea:', e);
-    tarea.completada = nuevoEstado; // fallback local
+    // Fallback optimista en el frontend si la llamada falla
+    tarea.completada = nuevoEstado;
+    tarea.estado = nuevoEstado ? 'Completada' : 'Incompleta';
   }
 }
 
-// --- Eliminar tarea ---
+/* --- ELIMINAR TAREA --- */
 async function eliminarTarea(id) {
   try {
     const response = await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
@@ -143,7 +184,7 @@ async function eliminarTarea(id) {
   }
 }
 
-// --- Filtros ---
+/* --- FILTROS --- */
 const tareasFiltradas = computed(() => {
   if (filtroActual.value === 'completadas') {
     return tareas.value.filter(t => t.completada);
@@ -167,6 +208,7 @@ function mostrarIncompletas() {
 
 onMounted(obtenerTareas);
 </script>
+
 
 <style scoped>
 :root {
@@ -201,17 +243,12 @@ onMounted(obtenerTareas);
   margin-bottom: 5px;
 }
 
-.app-subtitle {
-  color: var(--color-text);
-  font-size: 1.1em;
-  font-style: italic;
-  margin: 0;
-}
-
+/* FORMULARIO */
 .add-form {
   display: flex;
   gap: 10px;
   margin-bottom: 30px;
+  flex-wrap: wrap;
 }
 
 .card {
@@ -222,12 +259,13 @@ onMounted(obtenerTareas);
 }
 
 .input-task {
-  flex-grow: 1;
+  flex: 1 1 40%;
   padding: 12px 15px;
   border: 2px solid var(--color-border);
   border-radius: 6px;
   font-size: 1em;
   transition: border-color 0.3s;
+  min-width: 150px;
 }
 
 .input-task:focus {
@@ -235,10 +273,31 @@ onMounted(obtenerTareas);
   outline: none;
 }
 
+/* ✨ NUEVOS ESTILOS PARA EL GRUPO DE INPUT/SELECT */
+.input-group {
+  flex: 1 1 40%;
+  display: flex; 
+  align-items: center;
+  gap: 10px;
+  min-width: 150px;
+}
+
+.state-label {
+  font-size: 1em;
+  color: var(--color-text);
+  font-weight: 500;
+  white-space: nowrap; 
+}
+
+.select-task {
+  flex-grow: 1; 
+}
+/* FIN NUEVOS ESTILOS */
+
 .add-button {
   padding: 12px 20px;
   background-color: var(--color-primary);
-  color: white;
+  color: black;
   border: none;
   border-radius: 6px;
   cursor: pointer;
@@ -252,10 +311,11 @@ onMounted(obtenerTareas);
 }
 
 .disabled-btn {
-  background-color: #999 !important;
+  background-color: #3aa873 !important;
   cursor: not-allowed !important;
 }
 
+/* LISTA */
 .task-list {
   list-style-type: none;
   padding: 0;
@@ -275,16 +335,32 @@ onMounted(obtenerTareas);
   background-color: #f9f9f9;
 }
 
-.task-text {
+.task-details {
   flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.task-text {
   font-size: 1.1em;
   color: var(--color-text);
   cursor: pointer;
+  font-weight: 600;
+}
+
+.task-state {
+  font-size: 0.9em;
+  color: #6a6a6a;
+  margin-top: 3px;
+  font-style: italic;
+}
+
+.completada .task-text {
+  text-decoration: line-through;
+  color: #a0a0a0;
 }
 
 .completada {
-  text-decoration: line-through;
-  color: #a0a0a0;
   background-color: #f0f0f0;
 }
 
@@ -329,7 +405,7 @@ onMounted(obtenerTareas);
 
 .filter-btn {
   background-color: var(--color-secondary);
-  color: blue;
+  color: white;
   border: none;
   padding: 10px 16px;
   border-radius: 6px;
